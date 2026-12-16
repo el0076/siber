@@ -76,3 +76,19 @@ def test_resize_roundtrip(watermarked):
     )
     assert best is not None
     assert best.decode.code == CODE
+
+
+def test_sparse_grid_low_contrast():
+    """Regression: an 11x11 block grid used to leave 96-bit frame slots empty.
+
+    Every block decoded its own bit correctly, yet the vote produced a garbage
+    frame because slots with no block read as constant 0.
+    """
+    rng = np.random.default_rng(11)
+    rgb = rng.integers(60, 220, (360, 360, 3), dtype=np.uint8)
+    for code in (0xCFBEC2F8, 0x15ED1A93, 0x3C9F9D05, 0x2DEFD3F5):
+        image, info = embed_classic(rgb, encode_frame(code), KEY, step=100.0)
+        assert info.block_rows * info.block_cols >= 96
+        best, _ = extract_classic(image, KEY, step=100.0, level=info.level)
+        assert best is not None, f"frame tidak terbaca untuk kode 0x{code:08X}"
+        assert best.decode.code == code

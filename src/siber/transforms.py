@@ -16,6 +16,7 @@ Design notes
 from __future__ import annotations
 
 import hashlib
+import itertools
 import math
 from dataclasses import dataclass
 from typing import Iterable
@@ -85,7 +86,42 @@ def _stride_from_key(key: bytes, nbits: int) -> int:
 
 
 def _payload_index(row: int, col: int, stride: int, nbits: int) -> int:
+    """Map a block to a payload slot.
+
+    ``col + row * stride`` keeps the payload a cyclic shift of itself when the
+    image is cropped (both the block offset and a smaller grid only move the
+    phase), which is what the phase search in :func:`extract_classic` relies on.
+    The stride is chosen so that every slot receives at least one block.
+    """
     return (col + row * stride) % nbits
+
+
+def _covers(stride: int, nbits: int, rows: int, cols: int) -> bool:
+    """True when the block grid fills every payload slot at least once."""
+    if rows * cols < nbits:
+        return False
+    used = {(col + row * stride) % nbits for row in range(rows) for col in range(cols)}
+    return len(used) == nbits
+
+
+def _stride_candidates(
+    key: bytes, nbits: int, rows: int, cols: int, limit: int = 3
+) -> list[int]:
+    """Key-derived stride first, then fallbacks that cover small grids.
+
+    A sparse grid (for example 11×11 blocks for a 96-bit frame) can leave slots
+    empty for some strides; those slots used to read as constant 0 bits, which
+    corrupted the frame even though every block decoded correctly.
+    """
+    base = _stride_from_key(key, nbits)
+    out = [base] if _covers(base, nbits, rows, cols) else []
+    for stride in range(1, nbits):
+        if len(out) >= limit:
+            break
+        if stride in out or not _covers(stride, nbits, rows, cols):
+            continue
+        out.append(stride)
+    return out or [base]
 
 
 def _qim_bit(singular_value: float, step: float) -> tuple[int, float]:
@@ -97,14 +133,24 @@ def _qim_bit(singular_value: float, step: float) -> tuple[int, float]:
     return bit, float(confidence)
 
 
-def _qim_set(singular_value: float, bit: int, step: float) -> float:
-    """Return the nearest lattice value whose index parity equals ``bit``."""
+def _qim_set(
+    singular_value: float, bit: int, step: float, *, snap: bool = False
+) -> float:
+    """Return the nearest lattice value whose index parity equals ``bit``.
+
+    With ``snap`` the value is always moved onto the lattice point, even when
+    the parity already matches.  Rounding the watermarked image to uint8 moves
+    S0 by up to ~0.3·step, so a correction pass needs to pull it back instead
+    of leaving a value that only happens to have the right parity.
+    """
     r = singular_value / step
     k = int(round(r))
     if (k & 1) != int(bit):
         down = k - 1
         up = k + 1
         k = down if abs(r - down) <= abs(r - up) else up
+    elif not snap:
+        return max(0.0, singular_value)
     return max(0.0, k * step)
 
 
@@ -124,6 +170,46 @@ def _wavedec(y: np.ndarray, level: int):
     return pywt.wavedec2(y, "haar", level=level, mode="periodization")
 
 
+def _qim_blocks(
+    ll: np.ndarray,
+    bits: np.ndarray,
+    stride: int,
+    step: float,
+    *,
+    snap: bool,
+) -> np.ndarray:
+    """Quantise S0 of every LL block to the lattice slot for its payload bit."""
+    out = ll.copy()
+    rows = ll.shape[0] // BLOCK
+    cols = ll.shape[1] // BLOCK
+    nbits = bits.size
+    for r in range(rows):
+        for c in range(cols):
+            bit = int(bits[_payload_index(r, c, stride, nbits)])
+            y0, x0 = r * BLOCK, c * BLOCK
+            block = out[y0 : y0 + BLOCK, x0 : x0 + BLOCK]
+            coeff = dctn(block, norm="ortho")
+            u, s, vt = np.linalg.svd(coeff)
+            s = s.copy()
+            s[SVD_INDEX] = _qim_set(float(s[SVD_INDEX]), bit, step, snap=snap)
+            out[y0 : y0 + BLOCK, x0 : x0 + BLOCK] = idctn(
+                u @ np.diag(s) @ vt, norm="ortho"
+            )
+    return out
+
+
+def _roundtrip(
+    base: np.ndarray, ll: np.ndarray, level: int, shape: tuple[int, int]
+) -> np.ndarray:
+    """Rebuild a uint8 image from modified LL coefficients of ``base``."""
+    h, w = shape
+    y = _rgb_luma(base)
+    coeffs = _wavedec(y, level)
+    coeffs[0] = ll
+    y_new = pywt.waverec2(coeffs, "haar", mode="periodization")[:h, :w]
+    return _apply_luma_delta(base, y, y_new)
+
+
 def embed_classic(
     rgb: np.ndarray,
     bits: np.ndarray,
@@ -131,8 +217,15 @@ def embed_classic(
     *,
     step: float = DEFAULT_STEP,
     level: int | None = None,
+    passes: int = 2,
 ) -> tuple[np.ndarray, ClassicEmbedInfo]:
-    """Embed a frame of bits into an RGB uint8 array."""
+    """Embed a frame of bits into an RGB uint8 array.
+
+    Rounding the watermarked image back to uint8 shifts each block's largest
+    singular value by up to ~0.3·step, which is close to the QIM margin of
+    0.5·step on low-contrast images and flips payload bits.  A second
+    (``snap``) pass pulls every block back onto its lattice point.
+    """
     rgb = np.asarray(rgb, dtype=np.uint8)
     if rgb.ndim != 3 or rgb.shape[2] < 3:
         raise ValueError("gambar harus RGB")
@@ -140,30 +233,20 @@ def embed_classic(
     h, w = rgb.shape[:2]
     if level is None:
         level = choose_level(h, w, bits.size)
-    stride = _stride_from_key(key, bits.size)
 
-    y = _rgb_luma(rgb[..., :3])
-    coeffs = _wavedec(y, level)
-    ll = coeffs[0].copy()
+    ll = _wavedec(_rgb_luma(rgb[..., :3]), level)[0]
     rows = ll.shape[0] // BLOCK
     cols = ll.shape[1] // BLOCK
     if rows * cols < bits.size:
         raise ClassicError("blok LL tidak cukup untuk payload")
+    stride = _stride_candidates(key, bits.size, rows, cols)[0]
 
-    for r in range(rows):
-        for c in range(cols):
-            bit = int(bits[_payload_index(r, c, stride, bits.size)])
-            block = ll[r * BLOCK : (r + 1) * BLOCK, c * BLOCK : (c + 1) * BLOCK]
-            coeff = dctn(block, norm="ortho")
-            u, s, vt = np.linalg.svd(coeff)
-            s = s.copy()
-            s[SVD_INDEX] = _qim_set(float(s[SVD_INDEX]), bit, step)
-            block_new = idctn(u @ np.diag(s) @ vt, norm="ortho")
-            ll[r * BLOCK : (r + 1) * BLOCK, c * BLOCK : (c + 1) * BLOCK] = block_new
+    result = rgb[..., :3]
+    for index in range(max(1, passes)):
+        ll = _wavedec(_rgb_luma(result), level)[0]
+        ll = _qim_blocks(ll, bits, stride, step, snap=index > 0)
+        result = _roundtrip(result, ll, level, (h, w))
 
-    coeffs[0] = ll
-    y_new = pywt.waverec2(coeffs, "haar", mode="periodization")[:h, :w]
-    result = _apply_luma_delta(rgb[..., :3], y, y_new)
     info = ClassicEmbedInfo(
         level=level,
         step=float(step),
@@ -353,8 +436,13 @@ def extract_classic(
                 ll = _wavedec(y, lvl)[0]
             except Exception:
                 continue
-            stride = _stride_from_key(key, FRAME_BITS)
-            for offset in base_offsets:
+            rows_l = ll.shape[0] // BLOCK
+            cols_l = ll.shape[1] // BLOCK
+            # Usually the key stride covers the grid, so this is a single pass;
+            # sparse grids get extra candidates so no payload slot stays silent.
+            for stride, offset in itertools.product(
+                _stride_candidates(key, FRAME_BITS, rows_l, cols_l), base_offsets
+            ):
                 samples = _collect_samples(ll, offset, stride, FRAME_BITS)
                 if samples is None:
                     continue
@@ -384,6 +472,7 @@ def extract_classic(
                                     gain=gain,
                                 )
                             )
+                            break  # a valid frame is enough; skip 95 phases
                     return infos, scores
 
                 # A crop rotates the payload.  The phase cannot be identified
