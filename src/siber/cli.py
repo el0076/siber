@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import platform
 import sys
 from datetime import datetime
@@ -690,6 +691,38 @@ def bench(
             border_style="green",
         )
     )
+
+
+@app.command()
+def web(
+    host: str = typer.Option("127.0.0.1", "--host", help="Alamat bind."),
+    port: int = typer.Option(8765, "--port", min=1, max=65535, help="Port HTTP."),
+    root: str | None = typer.Option(None, "--root"),
+) -> None:
+    """Jalankan web UI lokal (butuh extra `web`)."""
+    if host not in ("127.0.0.1", "localhost", "::1"):
+        console.print(
+            f"[yellow]Peringatan: UI ini tanpa autentikasi; bind ke {host} "
+            "membuatnya terbuka di jaringan.[/yellow]"
+        )
+    try:
+        import uvicorn  # noqa: F401
+    except ModuleNotFoundError:
+        console.print(
+            '[red]uvicorn belum terpasang.[/red] Jalankan: pip install -e ".[web]"'
+        )
+        raise typer.Exit(1)
+    paths = resolve_paths(root)
+    os.environ["SIBER_HOME"] = str(paths.root)
+    if not paths.initialized:
+        console.print(
+            f"[yellow]Proyek belum diinisialisasi di {paths.root} — "
+            "buka UI dan klik “Inisialisasi proyek”."
+        )
+    from .web import app as web_app
+
+    console.print(f"siber web → [bold]http://{host}:{port}[/bold] (root {paths.root})")
+    uvicorn.run(web_app, host=host, port=port)
 
 
 if __name__ == "__main__":  # pragma: no cover

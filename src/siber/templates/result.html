@@ -1,0 +1,112 @@
+{% extends "base.html" %}
+{% block title %}siber — {{ title }}{% endblock %}
+{% block content %}
+
+<h2>{{ title }}{% if elapsed %} <span class="muted">· {{ elapsed }} s</span>{% endif %}</h2>
+
+{% if error %}<div class="error">{{ error }}</div>{% endif %}
+
+{% if kind == "embed" %}
+  <p>
+    Aset <span class="mono">{{ asset.id[:8] }}</span> ·
+    kode <span class="mono">{{ code }}</span> · pemilik {{ asset.owner_name }}
+  </p>
+  {% for r in results %}
+  <div class="card" style="margin-bottom:16px">
+    <div class="row">
+      <div>
+        <img class="thumb" src="{{ r.url }}" alt="hasil {{ r.engine }}">
+      </div>
+      <div style="flex:1;min-width:220px">
+        <h2 style="margin-bottom:8px">Engine {{ r.engine }}</h2>
+        <table>
+          <tr><th>PSNR</th><td class="mono">{{ r.psnr }} dB</td></tr>
+          <tr><th>SSIM</th><td class="mono">{{ r.ssim }}</td></tr>
+          {% for key, value in r.params.items() %}
+          <tr><th>{{ key }}</th><td class="mono">{{ value }}</td></tr>
+          {% endfor %}
+        </table>
+        <p class="actions" style="margin-top:10px">
+          <a href="{{ r.url }}" download="{{ r.filename }}">Unduh {{ r.filename }}</a>
+        </p>
+      </div>
+    </div>
+  </div>
+  {% endfor %}
+
+{% elif kind == "extract" %}
+  <p>
+    {% if found %}<span class="badge ok">watermark terbaca</span>
+    {% else %}<span class="badge bad">tidak ada payload valid</span>{% endif %}
+  </p>
+  <div class="row">
+    <img class="thumb" src="{{ input_url }}" alt="gambar masukan" style="max-width:220px">
+    <div style="flex:1;min-width:260px">
+      <table>
+        <thead><tr><th>Engine</th><th>Kode</th><th>Valid</th><th>Keyakinan bit</th><th>Catatan</th></tr></thead>
+        <tbody>
+        {% for r in results %}
+          <tr>
+            <td>{{ r.engine }}</td>
+            {% if r.available %}
+            <td class="mono">{{ r.code or '—' }}</td>
+            <td>{% if r.payload_valid %}<span class="badge ok">ya</span>{% else %}<span class="badge warn">tidak</span>{% endif %}</td>
+            <td class="mono">{{ r.confidence }}</td>
+            <td class="muted">{{ r.note }}</td>
+            {% else %}
+            <td colspan="4" class="muted">engine tidak tersedia</td>
+            {% endif %}
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+{% elif kind == "verify" %}
+  {% set cls = {"WATERMARK_MATCH": "ok", "WATERMARK_PROBABLE": "warn",
+                "VISUAL_SIMILARITY": "warn", "NO_MATCH": "bad"}.get(verdict, "warn") %}
+  <p><span class="badge {{ cls }}">{{ verdict }}</span></p>
+  <div class="row">
+    <img class="thumb" src="{{ input_url }}" alt="gambar yang dicurigai" style="max-width:220px">
+    <div style="flex:1;min-width:280px">
+      {% if match %}
+      <table>
+        <tr><th>Pemilik</th><td>{{ match.get('owner') }}</td></tr>
+        <tr><th>Aset</th><td class="mono">{{ (match.get('asset_id') or '')[:8] }}</td></tr>
+        <tr><th>Kode</th><td class="mono">0x{{ '%08X' % (match.get('code') or 0) }}</td></tr>
+        <tr><th>Engine</th><td>{{ match.get('engine') }}</td></tr>
+        <tr><th>Hamming</th><td class="mono">{{ match.get('hamming') }}</td></tr>
+        <tr><th>Tanda tangan</th>
+          <td>{% if match.get('signature_valid') %}<span class="badge ok">valid</span>
+          {% else %}<span class="badge bad">tidak valid</span>{% endif %}</td></tr>
+      </table>
+      {% else %}
+      <p class="muted">Tidak ada record registry yang cocok.</p>
+      {% endif %}
+
+      <h2 style="margin-top:18px">Per engine</h2>
+      <table>
+        <thead><tr><th>Engine</th><th>Valid</th><th>Kode</th><th>Catatan</th></tr></thead>
+        <tbody>
+        {% for e in engines_report %}
+          <tr>
+            <td>{{ e.get('engine') }}</td>
+            <td>{% if e.get('payload_valid') %}<span class="badge ok">ya</span>{% else %}<span class="badge warn">tidak</span>{% endif %}</td>
+            <td class="mono">{{ e.get('code') or '—' }}</td>
+            <td class="muted">{{ e.get('note') or '' }}</td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+
+      {% if notes %}
+      <h2 style="margin-top:18px">Catatan</h2>
+      <ul class="muted">{% for n in notes %}<li>{{ n }}</li>{% endfor %}</ul>
+      {% endif %}
+    </div>
+  </div>
+{% endif %}
+
+<p style="margin-top:24px"><a href="/" class="actions">← kembali ke dashboard</a></p>
+{% endblock %}

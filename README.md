@@ -63,6 +63,22 @@ Model dapat juga diunduh manual ke `.siber/models/`:
 - `wam-mit-embedder.onnx` — SHA-256 `dd5bd74f…a61eb5`
 - `wam-mit-detector.onnx` — SHA-256 `022cd9d3…927cf0`
 
+## Web UI lokal
+
+Kalau tidak mau mengetik perintah, jalankan UI di browser:
+
+```bash
+pip install -e ".[web]"        # fastapi, uvicorn, jinja2, python-multipart
+siber web                      # http://127.0.0.1:8765
+siber web --port 9000          # port lain
+```
+
+Halaman berisi: inisialisasi proyek, tambah pemilik, daftar aset, embed
+(pilih engine/kekuatan/kualitas), ekstrak kode, dan verifikasi kepemilikan.
+Hasil embed bisa diunduh langsung dari halaman. Semua data tetap di folder
+`.siber/` proyek; server hanya bind ke `127.0.0.1` dan tidak punya autentikasi,
+jadi jangan di-bind ke `0.0.0.0` di jaringan terbuka.
+
 ## Alur cepat
 
 ```bash
@@ -96,6 +112,7 @@ prefix (mis. 8 karakter pertama).
 | `siber extract ...` | Baca watermark tanpa registry |
 | `siber verify ...` | Verifikasi terhadap registry + fallback visual |
 | `siber bench` | Benchmark robustness & imperceptibility |
+| `siber web` | Web UI lokal (butuh extra `web`) |
 | `siber models install/status` | Unduh/cek model WAM |
 
 Opsi penting:

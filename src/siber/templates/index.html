@@ -1,0 +1,148 @@
+{% extends "base.html" %}
+{% block title %}siber — dashboard{% endblock %}
+{% block content %}
+
+{% if notice %}<div class="notice">{{ notice }}</div>{% endif %}
+{% if error %}<div class="error">{{ error }}</div>{% endif %}
+
+{% if not initialized %}
+  <div class="card">
+    <h2>Proyek belum diinisialisasi</h2>
+    <p class="muted">Buat registry, kunci Ed25519, dan kunci watermark di
+      <code>{{ project_root }}</code>.</p>
+    <form method="post" action="/init">
+      <button type="submit">Inisialisasi proyek</button>
+    </form>
+  </div>
+{% else %}
+
+  <p class="muted">
+    {{ stats.owners }} pemilik · {{ stats.assets }} aset · {{ stats.embeds }} embed
+    {% for engine, count in stats.engines.items() %}· {{ engine }}: {{ count }}{% endfor %}
+  </p>
+
+  <div class="grid">
+    <div class="card">
+      <h2>Tambah pemilik</h2>
+      <form method="post" action="/owners">
+        <label for="owner-name">Nama</label>
+        <input id="owner-name" name="name" required placeholder="Toko Uji">
+        <label for="owner-contact">Kontak (opsional)</label>
+        <input id="owner-contact" name="contact" placeholder="email / IG">
+        <button type="submit">Simpan pemilik</button>
+      </form>
+    </div>
+
+    <div class="card">
+      <h2>Daftarkan aset</h2>
+      {% if owners %}
+      <form method="post" action="/assets" enctype="multipart/form-data">
+        <label for="asset-owner">Pemilik</label>
+        <select id="asset-owner" name="owner">
+          {% for o in owners %}
+          <option value="{{ o.id }}">#{{ o.id }} {{ o.name }}</option>
+          {% endfor %}
+        </select>
+        <label for="asset-file">Gambar asli</label>
+        <input id="asset-file" type="file" name="upload" accept="image/*" required>
+        <button type="submit">Daftarkan aset</button>
+      </form>
+      {% else %}
+      <p class="muted">Tambahkan pemilik dulu.</p>
+      {% endif %}
+    </div>
+  </div>
+
+  <div class="grid" style="margin-top:18px">
+    <div class="card">
+      <h2>Sisipkan watermark</h2>
+      {% if assets %}
+      <form method="post" action="/embed" enctype="multipart/form-data">
+        <label for="embed-asset">Aset</label>
+        <select id="embed-asset" name="asset">
+          {% for a in assets %}
+          <option value="{{ a.id[:8] }}">0x{{ '%08X' % a.code }} — {{ a.owner_name }}</option>
+          {% endfor %}
+        </select>
+        <label for="embed-file">Gambar</label>
+        <input id="embed-file" type="file" name="upload" accept="image/*" required>
+        <div class="row">
+          <div style="flex:1;min-width:110px">
+            <label for="embed-engine">Engine</label>
+            <select id="embed-engine" name="engine">
+              {% for value, label in engine_choices %}
+              <option value="{{ value }}" {% if value == default_engine %}selected{% endif %}>{{ label }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div style="flex:1;min-width:110px">
+            <label for="embed-strength">Kekuatan</label>
+            <select id="embed-strength" name="strength">
+              {% for s in strength_choices %}
+              <option value="{{ s }}" {% if s == default_strength %}selected{% endif %}>{{ s }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div style="flex:1;min-width:90px">
+            <label for="embed-quality">Kualitas</label>
+            <input id="embed-quality" type="number" name="quality" value="95" min="1" max="100">
+          </div>
+        </div>
+        <button type="submit">Sisipkan watermark</button>
+      </form>
+      {% else %}
+      <p class="muted">Belum ada aset terdaftar.</p>
+      {% endif %}
+    </div>
+
+    <div class="card">
+      <h2>Baca watermark</h2>
+      <form method="post" action="/extract" enctype="multipart/form-data">
+        <label for="extract-file">Gambar</label>
+        <input id="extract-file" type="file" name="upload" accept="image/*" required>
+        <label for="extract-engine">Engine</label>
+        <select id="extract-engine" name="engine">
+          <option value="auto">auto</option>
+          <option value="classic">classic</option>
+          <option value="wam">wam</option>
+        </select>
+        <button type="submit">Ekstrak kode</button>
+      </form>
+    </div>
+
+    <div class="card">
+      <h2>Verifikasi kepemilikan</h2>
+      <form method="post" action="/verify" enctype="multipart/form-data">
+        <label for="verify-file">Gambar yang dicurigai</label>
+        <input id="verify-file" type="file" name="upload" accept="image/*" required>
+        <label for="verify-engines">Engine</label>
+        <input id="verify-engines" name="engines" value="classic,wam">
+        <button type="submit">Verifikasi</button>
+      </form>
+    </div>
+  </div>
+
+  <h2 style="margin-top:28px">Aset terdaftar</h2>
+  {% if assets %}
+  <table>
+    <thead>
+      <tr><th>Kode</th><th>Pemilik</th><th>Ukuran</th><th>ID</th><th>Dibuat</th></tr>
+    </thead>
+    <tbody>
+      {% for a in assets %}
+      <tr>
+        <td class="mono">0x{{ '%08X' % a.code }}</td>
+        <td>{{ a.owner_name }}</td>
+        <td class="mono">{{ a.width }}×{{ a.height }}</td>
+        <td class="mono muted">{{ a.id[:8] }}</td>
+        <td class="muted mono">{{ a.created_at[:19] }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="muted">Belum ada aset.</p>
+  {% endif %}
+
+{% endif %}
+{% endblock %}
