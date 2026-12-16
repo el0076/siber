@@ -1,0 +1,14 @@
+.venv/
+.venv311/
+.python311/
+__pycache__/
+*.pyc
+.pytest_cache/
+.siber/
+bench-out/
+samples/*
+!samples/.gitkeep
+*.egg-info/
+build/
+dist/
+.DS_Store
